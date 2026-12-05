@@ -1,0 +1,120 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble project from flat files
+        run: |
+          set -e
+          for f in Assistant.kt Commands.kt ListenService.kt MainActivity.kt AndroidManifest.xml styles.xml play_store_icon_512.png; do
+            [ -f "$f" ] || { echo "::error::الملف ده ناقص في الريبو: $f"; exit 1; }
+          done
+          P=proj
+          mkdir -p $P/app/src/main/java/com/algamal/smart $P/app/src/main/res/values
+          cp Assistant.kt Commands.kt ListenService.kt MainActivity.kt $P/app/src/main/java/com/algamal/smart/
+          cp AndroidManifest.xml $P/app/src/main/
+          cp styles.xml $P/app/src/main/res/values/
+
+          cat > $P/settings.gradle <<'EOT'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "AlGamalSmart"
+          include(":app")
+          EOT
+
+          cat > $P/build.gradle <<'EOT'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+              id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+          }
+          EOT
+
+          cat > $P/gradle.properties <<'EOT'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOT
+
+          cat > $P/app/build.gradle <<'EOT'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.algamal.smart'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.algamal.smart'
+                  minSdk 26
+                  targetSdk 29
+                  versionCode 3
+                  versionName '0.3'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.15.0'
+          }
+          EOT
+
+          pip install --break-system-packages pillow
+          python3 - <<'EOT'
+          from PIL import Image
+          import os
+          src = Image.open("play_store_icon_512.png").convert("RGBA")
+          sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          for name, px in sizes.items():
+              d = f"proj/app/src/main/res/mipmap-{name}"
+              os.makedirs(d, exist_ok=True)
+              src.resize((px, px), Image.LANCZOS).save(f"{d}/ic_launcher.png")
+          print("icons ok")
+          EOT
+          find $P -type f | sort
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: al-gamal-smart-apk
+          path: proj/app/build/outputs/apk/debug/app-debug.apk
